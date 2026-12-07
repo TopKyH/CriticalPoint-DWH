@@ -21,6 +21,13 @@ class Database:
     def execute_script(self, path: str | Path) -> None:
         script = Path(path).read_text(encoding="utf-8")
         statements = [statement.strip() for statement in script.split(";") if statement.strip()]
+        if self.backend == "duckdb":
+            # DuckDB verifies FK deletes against the transaction's original snapshot.
+            with self.engine.connect() as connection:
+                for statement in statements:
+                    connection.exec_driver_sql(statement)
+                    connection.commit()
+            return
         with self.engine.begin() as connection:
             for statement in statements:
                 connection.exec_driver_sql(statement)

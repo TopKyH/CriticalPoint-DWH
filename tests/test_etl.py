@@ -73,4 +73,25 @@ def test_raw_loader_and_dq_audit_preserve_dirty_rows(tmp_path: Path) -> None:
     assert quality["nonphysical_lab_magnetization"] == 2
     audit = database.read("SELECT * FROM raw.dq_audit_log")
     assert len(audit) == 8
+
+    database.execute(
+        """INSERT INTO raw.lab_measurements
+        SELECT 'lab-3', run_id, model, lattice_size, temperature, repetition,
+               sensor_id, measurement_type, 0.51, measured_at
+        FROM raw.lab_measurements WHERE lab_record_id = 'lab-1' LIMIT 1"""
+    )
+    from etl.pipeline import transform_warehouse
+
+    transform_warehouse(database)
+    transform_warehouse(database)
+    assert database.read("SELECT count(*) AS n FROM dds.fact_mc_sweeps").loc[0, "n"] == 2
+    assert database.read("SELECT count(*) AS n FROM dds.fact_lab_sensors").loc[0, "n"] == 1
+    thermodynamics = database.read("SELECT * FROM marts.mart_thermodynamics")
+    assert len(thermodynamics) == 1
+    assert thermodynamics.loc[0, "lab_magnetization"] == 0.51
+    assert thermodynamics.loc[0, "onsager_magnetization"] > 0.0
+    metrics = database.read("SELECT * FROM marts.mart_plan_fact_metrics")
+    assert len(metrics) == 3
+    mc_error = metrics.loc[metrics["comparison"] == "mc_vs_onsager"].iloc[0]
+    assert mc_error["rmse"] > 0.0
     database.close()
